@@ -1,0 +1,146 @@
+name: TMAS Security Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "TrendAI Vision One region (must match the region of your API key)"
+        required: true
+        default: "ap-southeast-1"
+        type: choice
+        options:
+          - us-east-1
+          - eu-central-1
+          - eu-west-2
+          - ca-central-1
+          - ap-southeast-1
+          - ap-southeast-2
+          - ap-southeast-3
+          - ap-northeast-1
+          - ap-south-1
+          - me-central-1
+          - af-south-1
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  TMAS_REGION: ${{ inputs.region || 'ap-southeast-1' }}
+  IMAGE_NAME: tmas-demo
+
+jobs:
+  preflight:
+    name: Check TMAS_API_KEY secret
+    runs-on: ubuntu-latest
+    outputs:
+      has_key: ${{ steps.check.outputs.has_key }}
+    steps:
+      - name: Check secret
+        id: check
+        env:
+          TMAS_API_KEY: ${{ secrets.TMAS_API_KEY }}
+        run: |
+          if [ -n "$TMAS_API_KEY" ]; then
+            echo "has_key=true" >> "$GITHUB_OUTPUT"
+            echo "TMAS_API_KEY secret is configured."
+          else
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=TMAS_API_KEY not set::Add the repository secret TMAS_API_KEY to enable scans (see README)."
+          fi
+
+  source-scan:
+    name: Source scan (vulnerabilities + secrets)
+    needs: preflight
+    if: needs.preflight.outputs.has_key == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Scan source directory with TMAS
+        uses: trendmicro/tmas-scan-action@v3.3.1
+        with:
+          version: '2' # latest TMAS CLI 2.x
+          vulnerabilitiesScan: 'true'
+          secretsScan: 'true'
+          malwareScan: 'false' # malware scanning only supports container image artifacts
+          artifact: dir:.
+          additionalArgs: --region=${{ env.TMAS_REGION }} --saveSBOM
+          tmasApiKey: ${{ secrets.TMAS_API_KEY }}
+          githubToken: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload SBOM
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tmas-sbom-source
+          path: SBOM_*.json
+          if-no-files-found: warn
+
+  container-scan:
+    name: Container scan (vulnerabilities + secrets)
+    needs: preflight
+    if: needs.preflight.outputs.has_key == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build container image
+        run: docker build -t "$IMAGE_NAME:${{ github.sha }}" .
+
+      - name: Scan container image with TMAS
+        uses: trendmicro/tmas-scan-action@v3.3.1
+        with:
+          version: '2'
+          vulnerabilitiesScan: 'true'
+          secretsScan: 'true'
+          malwareScan: 'false' # set to 'true' to enable malware scanning for container images
+          artifact: docker:${{ env.IMAGE_NAME }}:${{ github.sha }}
+          additionalArgs: --region=${{ env.TMAS_REGION }} --saveSBOM
+          tmasApiKey: ${{ secrets.TMAS_API_KEY }}
+          githubToken: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload SBOM
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tmas-sbom-container
+          path: SBOM_*.json
+          if-no-files-found: warn
+
+  policy-preview:
+    name: Policy preview (--evaluatePolicy)
+    needs: preflight
+    if: needs.preflight.outputs.has_key == 'true' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Evaluate Code Security policy
+        id: policy
+        continue-on-error: true
+        uses: trendmicro/tmas-scan-action@v3.3.1
+        with:
+          version: '2'
+          vulnerabilitiesScan: 'true'
+          secretsScan: 'true'
+          malwareScan: 'false'
+          artifact: dir:.
+          additionalArgs: --region=${{ env.TMAS_REGION }} --evaluatePolicy
+          tmasApiKey: ${{ secrets.TMAS_API_KEY }}
+          githubToken: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Report policy outcome
+        run: |
+          if [ "${{ steps.policy.outcome }}" = "success" ]; then
+            echo "::notice title=Policy evaluation::Scan results passed the Vision One Code Security policy."
+          else
+            echo "::warning title=Policy evaluation::Policy violated (TMAS exit code 2). This preview is non-blocking because of continue-on-error."
+          fi

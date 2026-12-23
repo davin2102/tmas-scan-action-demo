@@ -1,0 +1,9 @@
+.git
+.github
+node_modules
+*.md
+SBOM_*.json
+tmas_scan_report.json
+scan-report.md
+Dockerfile
+.dockerignore

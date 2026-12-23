@@ -1,0 +1,10 @@
+# Dependencies
+node_modules/
+
+# Local environment
+.env
+
+# TMAS local scan output
+tmas_scan_report.json
+scan-report.md
+SBOM_*.json

@@ -1,0 +1,14 @@
+{
+  "name": "tmas-scan-demo-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tiny Express app with intentionally outdated dependencies for TMAS demo scans",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "express": "4.18.2",
+    "lodash": "4.17.20"
+  }
+}
